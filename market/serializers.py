@@ -118,10 +118,16 @@ class ProductSerializer(serializers.ModelSerializer):
     # Receive URL from mobile app
     cloudinary_url = serializers.URLField(write_only=True, required=False, allow_blank=True)
 
+    # Optional gallery (first = primary). Backward compatible with single `image`.
+    image_urls = serializers.ListField(
+        child=serializers.URLField(), write_only=True, required=False,
+        allow_empty=True, max_length=10,
+    )
+
     class Meta:
         model = Product
         fields = [
-            'id', 'name', 'price', 'shop', 'image', 'images', 
+            'id', 'name', 'price', 'shop', 'image', 'images', 'image_urls',
             'video_ad_url', 'video_url', 'is_ad', 'stock', 'description', 'category',
             'currency', 'cloudinary_url', 'chat_partner_id', 'chat_partner_name', 
             'chat_partner_image', 'created_at', 'seller_id', 'shop_name'
@@ -144,12 +150,20 @@ class ProductSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         cloudinary_url = validated_data.pop('cloudinary_url', None)
-        
+        image_urls = validated_data.pop('image_urls', None) or []
+
+        # Keep Product.image (used by existing screens) in sync with the first photo.
+        if image_urls and not validated_data.get('image'):
+            validated_data['image'] = image_urls[0]
+
         product = Product.objects.create(**validated_data)
-        
-        if cloudinary_url:
+
+        if image_urls:
+            for idx, url in enumerate(image_urls):
+                ProductImage.objects.create(product=product, image=url, is_primary=(idx == 0))
+        elif cloudinary_url:
             ProductImage.objects.create(
-                product=product, 
+                product=product,
                 image=cloudinary_url,
                 is_primary=True
             )
@@ -157,6 +171,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         cloudinary_url = validated_data.pop('cloudinary_url', None)
+        validated_data.pop('image_urls', None)  # gallery is create-only for now
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
